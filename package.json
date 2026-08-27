@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package": "npm run build && node scripts/package-macos.mjs"
+    "package": "npm run build && node scripts/package-macos.mjs",
+    "package:win": "npm run build && electron-builder --win --config electron-builder.yml --publish never"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -26,6 +27,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^6.0.3",
     "electron": "^43.1.0",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^6.0.0-beta.1",
     "typescript": "^5.7.2",
     "vite": "^8.1.4",

@@ -1,0 +1,21 @@
+appId: com.wassermanproductions.callsheet
+productName: Call Sheet
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+  - build/icon.png
+extraResources:
+  # loadRegistry() reads resourcesPath/app/data/apps.json when packaged.
+  - from: data
+    to: app/data
+win:
+  icon: build/icon.png
+  artifactName: 'CallSheet-Setup.${ext}'
+  target: nsis
+linux:
+  icon: build/icon.png
+  category: AudioVideo
+  target: AppImage
+npmRebuild: false
