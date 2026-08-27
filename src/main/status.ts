@@ -4,11 +4,106 @@ import { app } from 'electron'
 import { execFile } from 'child_process'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'fs'
 import { join } from 'path'
+import { homedir } from 'os'
 import type { AppStatus, SuiteApp } from '../shared/types'
 import { updateAvailable } from '../shared/versions'
 
+const WIN = process.platform === 'win32'
+
+// Windows has no /Applications. electron-builder's NSIS installer derives the
+// install FOLDER from package.json `name` (cork-board) while the executable is
+// named from productName (Cork Board.exe) — the two disagree often enough that
+// guessing the folder is unreliable. So: try <root>/<bundle>/<bundle>.exe as a
+// fast path, then scan one level deep for the executable.
+const LOCAL_APP_DATA = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+
+const WIN_ROOTS = [
+  join(LOCAL_APP_DATA, 'Programs'), // electron-builder NSIS default
+  LOCAL_APP_DATA, // Tauri NSIS default (ScriptBreak lands here, not in Programs)
+  process.env.ProgramFiles || 'C:\\Program Files',
+  process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+]
+
+const winPathCache = new Map<string, string | null>()
+
+/** Drop memoized lookups so a freshly installed app is seen without a restart. */
+export function clearAppPathCache(): void {
+  winPathCache.clear()
+}
+
+function findWindowsApp(bundle: string): string | null {
+  const cached = winPathCache.get(bundle)
+  if (cached !== undefined) return cached
+  const exe = `${bundle}.exe`
+  let found: string | null = null
+  for (const root of WIN_ROOTS) {
+    if (!existsSync(root)) continue
+    const direct = join(root, bundle, exe)
+    if (existsSync(direct)) {
+      found = direct
+      break
+    }
+    try {
+      for (const dir of readdirSync(root)) {
+        const p = join(root, dir, exe)
+        if (existsSync(p)) {
+          found = p
+          break
+        }
+      }
+    } catch {
+      /* unreadable root — try the next one */
+    }
+    if (found) break
+  }
+  winPathCache.set(bundle, found)
+  return found
+}
+
 export function appPath(a: SuiteApp): string {
+  if (WIN) {
+    // A non-null path means installed; the fallback is a path that won't exist,
+    // which is exactly what the `installed` check downstream wants.
+    return findWindowsApp(a.bundle) ?? join(WIN_ROOTS[0], a.bundle, `${a.bundle}.exe`)
+  }
   return `/Applications/${a.bundle}.app`
+}
+
+/** Product versions for many executables in ONE PowerShell call — a spawn per
+ *  app would make every dashboard refresh visibly slow. */
+function winVersions(paths: string[]): Promise<Record<string, string | null>> {
+  return new Promise((resolve) => {
+    if (!paths.length) return resolve({})
+    const list = paths.map((p) => `'${p.replace(/'/g, "''")}'`).join(',')
+    const script =
+      `$o=@{}; @(${list}) | ForEach-Object { ` +
+      `try { $o[$_] = (Get-Item -LiteralPath $_).VersionInfo.ProductVersion } catch { $o[$_] = $null } }; ` +
+      `$o | ConvertTo-Json -Compress`
+    execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 15000, windowsHide: true },
+      (err, stdout) => {
+        if (err) return resolve({})
+        try {
+          resolve(JSON.parse(stdout) as Record<string, string | null>)
+        } catch {
+          resolve({})
+        }
+      }
+    )
+  })
+}
+
+/** Windows icons live inside the PE resources; Electron reads them natively. */
+async function winIcon(exe: string): Promise<string | null> {
+  try {
+    const img = await app.getFileIcon(exe, { size: 'large' })
+    const url = img.toDataURL()
+    return url && !img.isEmpty() ? url : null
+  } catch {
+    return null // icon is decoration
+  }
 }
 
 function plistVersion(bundlePath: string): Promise<string | null> {
@@ -169,13 +264,20 @@ export async function buildStatuses(
   force = false
 ): Promise<{ apps: AppStatus[]; offline: boolean }> {
   const repos = registry.map((a) => a.repo).filter((r): r is string => r !== null)
+  if (WIN && force) clearAppPathCache()
   const latest = await latestReleases(repos, force)
+  // One PowerShell round-trip for every installed exe, before the per-app work.
+  const winVers = WIN
+    ? await winVersions(registry.map(appPath).filter((p) => existsSync(p)))
+    : {}
   const apps = await Promise.all(
     registry.map(async (a): Promise<AppStatus> => {
       const path = appPath(a)
       const installed = existsSync(path)
       const [installedVersion, iconDataUrl] = installed
-        ? await Promise.all([plistVersion(path), appIcon(path)])
+        ? WIN
+          ? [winVers[path] ?? null, await winIcon(path)]
+          : await Promise.all([plistVersion(path), appIcon(path)])
         : [null, null]
       const rel = a.repo ? latest.byRepo[a.repo] : { tag: null, url: null }
       return {

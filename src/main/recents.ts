@@ -16,7 +16,12 @@ export interface AdapterPaths {
 
 export function defaultPaths(): AdapterPaths {
   const home = homedir()
-  const appData = join(home, 'Library', 'Application Support')
+  // Where Electron/Tauri put per-app userData: ~/Library/Application Support on
+  // macOS, %APPDATA% (Roaming) on Windows.
+  const appData =
+    process.platform === 'win32'
+      ? process.env.APPDATA || join(home, 'AppData', 'Roaming')
+      : join(home, 'Library', 'Application Support')
   return {
     slateProjectsDir: process.env.SLATE_DATA_DIR || join(home, 'Documents', 'Slate'),
     circleTakeRecents: join(appData, 'circle-take', 'recents.json'),

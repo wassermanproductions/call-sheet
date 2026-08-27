@@ -38,7 +38,9 @@ function createWindow(): BrowserWindow {
     show: false,
     title: 'Call Sheet',
     backgroundColor: '#0d0f14',
-    titleBarStyle: 'hiddenInset',
+    // 'hiddenInset' degrades to 'hidden' on Windows, which removes the
+    // minimize/close buttons entirely — keep the native frame off macOS.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: { preload: join(__dirname, '../preload/index.js'), backgroundThrottling: false }
   })
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -68,20 +70,27 @@ function showWindow(): void {
   win.focus()
 }
 
-// 18pt template glyph — a clapper sticks over a sheet, drawn as raw ARGB.
+// 18pt glyph — a clapper stick over a sheet.
+// macOS renders this as a template image, which the system recolors for light
+// and dark menu bars. Windows has no template concept: a black glyph would
+// disappear into the dark notification area, so draw it white there and size
+// it to the 16px tray grid.
 function trayIcon(): Electron.NativeImage {
+  const mac = process.platform === 'darwin'
+  const ink = mac ? 'black' : 'white'
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
-    <g fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <g fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
       <rect x="6" y="13" width="24" height="17" rx="2"/>
-      <path d="M6 13 L28 6 L30 12 L8 19 Z" fill="black" stroke="none"/>
+      <path d="M6 13 L28 6 L30 12 L8 19 Z" fill="${ink}" stroke="none"/>
       <path d="M12 30 v-6 M18 30 v-6 M24 30 v-6" stroke-width="2.4" opacity="0.85"/>
     </g>
   </svg>`
   const img = nativeImage.createFromDataURL(
     `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
   )
-  const sized = img.resize({ width: 18, height: 18 })
-  sized.setTemplateImage(true)
+  const size = mac ? 18 : 16
+  const sized = img.resize({ width: size, height: size })
+  if (mac) sized.setTemplateImage(true)
   return sized
 }
 
